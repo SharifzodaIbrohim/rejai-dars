@@ -1,4 +1,4 @@
-import { clsx } from "clsx";
+import { cn } from "@/lib/cn";
 import { DAYS, PERIODS, classKey, type Lesson } from "@/lib/schedule/model";
 
 type WeekGridProps = {
@@ -41,7 +41,7 @@ export function WeekGrid({ lessons, caption, selectedId, onCell }: WeekGridProps
                     <button
                       type="button"
                       onClick={() => onCell(day.id, period.n, lesson)}
-                      className={clsx(
+                      className={cn(
                         "flex min-h-16 w-full flex-col items-start rounded-lg border px-2 py-2 text-left",
                         lesson
                           ? "border-pine/30 bg-mist text-ink"
