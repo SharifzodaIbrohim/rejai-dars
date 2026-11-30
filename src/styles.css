@@ -14,6 +14,14 @@
   --color-gold: #a67c2d;
   --color-clay: #8e3d32;
   --color-mist: #e7f2eb;
+  --color-poster: #b42318;
+  --color-on-poster: #fffdf8;
+  --color-band-mon: #f6e7a1;
+  --color-band-tue: #9fd4ea;
+  --color-band-wed: #f6e7a1;
+  --color-band-thu: #c5dcee;
+  --color-band-fri: #f6c9dc;
+  --color-band-sat: #f3d56a;
 }
 
 @layer base {
@@ -25,11 +33,26 @@
   html {
     background: var(--color-paper);
     color: var(--color-ink);
+    -webkit-font-smoothing: antialiased;
   }
 
   body {
     font-family: var(--font-sans);
     min-height: 100%;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  .writing-up {
+    writing-mode: vertical-rl;
   }
 
   @media (prefers-reduced-motion: reduce) {

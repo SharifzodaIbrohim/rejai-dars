@@ -1,6 +1,8 @@
+import { useEffect } from "react";
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
 import { AuthProvider } from "@/lib/auth/provider";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
+import { useSchedule } from "@/lib/schedule/store";
 import appCss from "../styles.css?url";
 
 const APP_NAME = "Реҷаи дарс";
@@ -14,7 +16,7 @@ export const Route = createRootRoute({
       {
         name: "description",
         content:
-          "Реҷаи дарсии муаллимон. Ном ва фанро ворид кунед — ҷадвал худкор сохта мешавад ва дар дастгоҳ, бе интернет, мемонад.",
+          "Реҷаи дарс барои мактабҳои Бохтар: панели директор ва муовин, кабинети омӯзгор, ҷадвал ва ҳисоби маош.",
       },
       { name: "theme-color", content: "#123828" },
     ],
@@ -31,8 +33,16 @@ export const Route = createRootRoute({
       },
     ],
   }),
-  component: () => (
-    <html lang="tg" suppressHydrationWarning>
+  component: Root,
+});
+
+function Root() {
+  useEffect(() => {
+    void useSchedule.persist.rehydrate();
+  }, []);
+
+  return (
+    <html lang="tg" className="antialiased" suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>
@@ -44,5 +54,5 @@ export const Route = createRootRoute({
         <Scripts />
       </body>
     </html>
-  ),
-});
+  );
+}

@@ -1,8 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ScheduleApp } from "@/components/schedule/schedule-app";
+import { HomePage } from "@/components/schedule/home-page";
 
-export const Route = createFileRoute("/")({ component: Home });
-
-function Home() {
-  return <ScheduleApp />;
-}
+export const Route = createFileRoute("/")({ component: HomePage });

@@ -1,143 +1,194 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { buildSeed, canMove, nextCode, placeLoads } from "./engine";
 import {
-  DEFAULT_SCHOOL,
-  hoursOf,
-  type Lesson,
-  type Load,
-  type School,
+  displayName,
+  nextNumber,
+  SCHOOL_SEED,
+  seedBoard,
+  splitLegacyName,
+  stamp,
+  validateTeacher,
+  type BoardState,
+  type RosterTeacher,
+  type SchoolInfo,
   type Teacher,
-} from "./model";
+  type TeacherDraft,
+} from "./board";
 
-const seed = buildSeed();
+export type Role = "director" | "deputy" | "teacher";
 
-export type RegisterInput = {
-  name: string;
-  subjectId: string;
-  subject: string;
-  room: string;
-  loads: Load[];
+export type Session = {
+  role: Role;
+  teacherNo: number | null;
 };
 
-type Snapshot = {
-  school: School;
-  teachers: Teacher[];
-  lessons: Lesson[];
-};
-
-type ScheduleState = Snapshot & {
-  setSchool: (patch: Partial<School>) => void;
-  register: (input: RegisterInput) => { teacher: Teacher; missed: number };
-  removeTeacher: (id: string) => void;
-  rebuildTeacher: (id: string) => number;
-  moveLesson: (id: string, day: number, period: number) => boolean;
+type ScheduleState = BoardState & {
+  session: Session;
+  setSchool: (patch: Partial<SchoolInfo>) => void;
+  enter: (role: Role, teacherNo?: number | null) => void;
+  stampCell: (board: "main" | "extra", day: number, period: number, classIndex: number, pen: string) => void;
+  saveTeacher: (draft: TeacherDraft) => string | null;
+  removeTeacher: (no: number) => void;
+  renameExtra: (no: number, name: string) => void;
+  addExtra: (name: string) => void;
   resetDemo: () => void;
   importSnapshot: (data: unknown) => boolean;
 };
 
-function cleanLoads(loads: Load[]): Load[] {
-  return loads
-    .map((load) => ({
-      grade: Number(load.grade),
-      section: String(load.section || "А").slice(0, 2),
-      hours: Math.min(8, Math.max(0, Math.round(Number(load.hours)))),
-    }))
-    .filter((load) => load.grade >= 1 && load.grade <= 11 && load.hours > 0);
+const seed = seedBoard();
+const emptySession: Session = { role: "director", teacherNo: null };
+
+function isRecord(data: unknown): data is Record<string, unknown> {
+  return !!data && typeof data === "object";
 }
 
-function isSnapshot(data: unknown): data is Snapshot {
-  if (!data || typeof data !== "object") return false;
-  const value = data as Snapshot;
-  return Array.isArray(value.teachers) && Array.isArray(value.lessons) && !!value.school;
+function asTeacher(row: unknown): Teacher | null {
+  if (!isRecord(row) || !Number.isFinite(Number(row.no))) return null;
+  const no = Number(row.no);
+  if (typeof row.lastName === "string" || typeof row.firstName === "string") {
+    return {
+      id: typeof row.id === "string" ? row.id : `t-${no}`,
+      no,
+      firstName: String(row.firstName ?? ""),
+      lastName: String(row.lastName ?? ""),
+      subject: String(row.subject ?? ""),
+      weeklyHours: Number(row.weeklyHours) || 0,
+      homeroomClass: String(row.homeroomClass ?? ""),
+      photo: typeof row.photo === "string" ? row.photo : "",
+    };
+  }
+  if (typeof row.name === "string") {
+    return {
+      id: `t-${no}`,
+      no,
+      ...splitLegacyName(row.name),
+      subject: "",
+      weeklyHours: 0,
+      homeroomClass: "",
+      photo: "",
+    };
+  }
+  return null;
+}
+
+function asExtra(row: unknown): RosterTeacher | null {
+  if (!isRecord(row) || !Number.isFinite(Number(row.no))) return null;
+  return { no: Number(row.no), name: String(row.name ?? "") };
+}
+
+function asSchool(value: unknown): SchoolInfo {
+  if (!isRecord(value)) return { ...SCHOOL_SEED };
+  return {
+    name: String(value.name || SCHOOL_SEED.name),
+    district: String(value.district || SCHOOL_SEED.district),
+    year: String(value.year || SCHOOL_SEED.year),
+    director: String(value.director || SCHOOL_SEED.director),
+    deputy: String(value.deputy || SCHOOL_SEED.deputy),
+    baseSomoni: Number(value.baseSomoni) > 0 ? Number(value.baseSomoni) : SCHOOL_SEED.baseSomoni,
+    rateHours: Number(value.rateHours) > 0 ? Number(value.rateHours) : SCHOOL_SEED.rateHours,
+    homeroomPercent: Number.isFinite(Number(value.homeroomPercent))
+      ? Number(value.homeroomPercent)
+      : SCHOOL_SEED.homeroomPercent,
+  };
 }
 
 export const useSchedule = create<ScheduleState>()(
   persist(
     (set, get) => ({
-      school: DEFAULT_SCHOOL,
-      teachers: seed.teachers,
-      lessons: seed.lessons,
-      setSchool: (patch) =>
-        set((state) => ({ school: { ...state.school, ...patch } })),
-      register: (input) => {
-        const loads = cleanLoads(input.loads);
-        const teacher: Teacher = {
-          id: crypto.randomUUID(),
-          code: nextCode(get().teachers),
-          name: input.name.trim(),
-          subjectId: input.subjectId,
-          subject: input.subject,
-          room: input.room.trim() || "—",
-          loads,
-          createdAt: new Date().toISOString(),
+      ...seed,
+      session: emptySession,
+      setSchool: (patch) => set((state) => ({ school: { ...state.school, ...patch } })),
+      enter: (role, teacherNo = null) => set({ session: { role, teacherNo } }),
+      stampCell: (board, day, period, classIndex, pen) =>
+        set((state) => {
+          const key = `${board}:${day}:${period}:${classIndex}`;
+          const next = stamp(state.cells[key] ?? "", pen);
+          const cells = { ...state.cells };
+          if (next) cells[key] = next;
+          else delete cells[key];
+          return { cells };
+        }),
+      saveTeacher: (draft) => {
+        const error = validateTeacher(draft);
+        if (error) return error;
+        const state = get();
+        const next: Teacher = {
+          id: draft.id || `t-${nextNumber(state.teachers)}`,
+          no: state.teachers.find((teacher) => teacher.id === draft.id)?.no ?? nextNumber(state.teachers),
+          firstName: draft.firstName.trim(),
+          lastName: draft.lastName.trim(),
+          subject: draft.subject.trim(),
+          weeklyHours: draft.weeklyHours,
+          homeroomClass: draft.homeroomClass,
+          photo: draft.photo,
         };
-        const placed = placeLoads(teacher, loads, get().lessons);
-        set((state) => ({
-          teachers: [...state.teachers, teacher],
-          lessons: [...state.lessons, ...placed.lessons],
-        }));
-        return { teacher, missed: placed.missed };
-      },
-      removeTeacher: (id) =>
-        set((state) => ({
-          teachers: state.teachers.filter((teacher) => teacher.id !== id),
-          lessons: state.lessons.filter((lesson) => lesson.teacherId !== id),
-        })),
-      rebuildTeacher: (id) => {
-        const teacher = get().teachers.find((item) => item.id === id);
-        if (!teacher) return 0;
-        const others = get().lessons.filter((lesson) => lesson.teacherId !== id);
-        const placed = placeLoads(teacher, teacher.loads, others);
-        set({ lessons: [...others, ...placed.lessons] });
-        return placed.missed;
-      },
-      moveLesson: (id, day, period) => {
-        const lesson = get().lessons.find((item) => item.id === id);
-        if (!lesson || !canMove(get().lessons, lesson, day, period)) return false;
-        set((state) => ({
-          lessons: state.lessons.map((item) =>
-            item.id === id ? { ...item, day, period } : item,
-          ),
-        }));
-        return true;
-      },
-      resetDemo: () => {
-        const fresh = buildSeed();
+        const homeroomTaken = state.teachers.some(
+          (teacher) => teacher.homeroomClass && teacher.homeroomClass === next.homeroomClass && teacher.id !== next.id,
+        );
+        if (homeroomTaken) return `Синфи ${next.homeroomClass} аллакай роҳбар дорад.`;
         set({
-          school: DEFAULT_SCHOOL,
-          teachers: fresh.teachers,
-          lessons: fresh.lessons,
+          teachers: [...state.teachers.filter((teacher) => teacher.id !== next.id), next].sort((a, b) => a.no - b.no),
         });
+        return null;
       },
+      removeTeacher: (no) =>
+        set((state) => {
+          const token = String(no);
+          const cells = { ...state.cells };
+          for (const [key, value] of Object.entries(cells)) {
+            if (!key.startsWith("main:")) continue;
+            const parts = value.split("/").filter((part) => part !== token);
+            if (parts.length === value.split("/").length) continue;
+            if (parts.length) cells[key] = parts.join("/");
+            else delete cells[key];
+          }
+          return { teachers: state.teachers.filter((teacher) => teacher.no !== no), cells };
+        }),
+      renameExtra: (no, name) =>
+        set((state) => ({
+          extraTeachers: state.extraTeachers.map((teacher) =>
+            teacher.no === no ? { ...teacher, name: name.trim() } : teacher,
+          ),
+        })),
+      addExtra: (name) =>
+        set((state) => {
+          const trimmed = name.trim();
+          if (trimmed.length < 2) return state;
+          const teacher = { no: nextNumber(state.extraTeachers), name: trimmed };
+          return { extraTeachers: [...state.extraTeachers, teacher].sort((a, b) => a.no - b.no) };
+        }),
+      resetDemo: () => set({ ...seedBoard(), session: get().session }),
       importSnapshot: (data) => {
-        if (!isSnapshot(data)) return false;
-        const school = {
-          name: String(data.school.name || DEFAULT_SCHOOL.name),
-          year: String(data.school.year || DEFAULT_SCHOOL.year),
-        };
-        const teachers = data.teachers.filter(
-          (teacher) => teacher && typeof teacher.name === "string" && teacher.id,
-        );
-        const lessons = data.lessons.filter(
-          (lesson) => lesson && lesson.teacherId && lesson.subject,
-        );
-        set({ school, teachers, lessons });
+        if (!isRecord(data) || !Array.isArray(data.teachers) || !isRecord(data.cells)) return false;
+        const teachers = data.teachers.map(asTeacher).filter((teacher): teacher is Teacher => !!teacher);
+        if (!teachers.length) return false;
+        const extraTeachers = Array.isArray(data.extraTeachers)
+          ? data.extraTeachers.map(asExtra).filter((teacher): teacher is RosterTeacher => !!teacher)
+          : get().extraTeachers;
+        const cells: Record<string, string> = {};
+        for (const [key, value] of Object.entries(data.cells)) {
+          if (typeof value === "string") cells[key] = value;
+        }
+        set({ school: asSchool(data.school), teachers, extraTeachers, cells });
         return true;
       },
     }),
     {
-      name: "rejai-dars-v1",
+      name: "rejai-dars-v4",
       skipHydration: true,
       partialize: (state) => ({
         school: state.school,
         teachers: state.teachers,
-        lessons: state.lessons,
+        extraTeachers: state.extraTeachers,
+        cells: state.cells,
+        session: state.session,
       }),
     },
   ),
 );
 
-export function teacherHours(teacher: Teacher): number {
-  return hoursOf(teacher.loads);
+export function teacherByNo(teachers: Teacher[], no: number): Teacher | undefined {
+  return teachers.find((teacher) => teacher.no === no);
 }
+
+export { displayName };
